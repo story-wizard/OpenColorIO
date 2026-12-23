@@ -447,9 +447,34 @@ OCIO_ADD_TEST(ExposureContrastRenderer, log_exposure_step_inverse)
     TestECInverse(OCIO::ExposureContrastOpData::STYLE_LOGARITHMIC_REV, 0.074);
 }
 
+OCIO_ADD_TEST(ExposureContrastRenderer, inverse_log_contrast_limits)
+{
+    for (const double contrast : { 0., 0.0005, 0.001, 2000. })
+    {
+        auto ec = std::make_shared<OCIO::ExposureContrastOpData>(
+            OCIO::ExposureContrastOpData::STYLE_LOGARITHMIC_REV);
+        ec->setContrast(contrast);
+        ec->setExposure(1.);
+        ec->setLogExposureStep(0.057);
+        ec->setPivot(0.18);
+        ec->setLogMidGray(0.435);
+        OCIO::ConstExposureContrastOpDataRcPtr data = ec;
+        auto renderer = OCIO::GetExposureContrastCPURenderer(data);
+        const float input[] = { 0.2f, 0.4f, 0.6f, 0.75f };
+        float output[4];
+        renderer->apply(input, output, 1);
+        for (int i = 0; i < 3; ++i)
+        {
+            const float expected = (input[i] - 0.435f) / (float)std::max(0.001, contrast) + 0.378f;
+            OCIO_CHECK_CLOSE(output[i], expected, 0.00005f);
+        }
+        OCIO_CHECK_EQUAL(output[3], input[3]);
+    }
+}
+
 namespace
 {
-void TestDynamicPivotForStyle(OCIO::ExposureContrastOpData::Style style, double contrast)
+void TestDynamicPivotForStyle(OCIO::ExposureContrastOpData::Style style, double contrast, double gamma)
 {
     const std::vector<float> rgbaImage { -0.25f, 0.0f,  0.0004f, 0.75f,
                                           0.02f, 0.18f, 0.5f,    0.75f,
@@ -462,7 +487,7 @@ void TestDynamicPivotForStyle(OCIO::ExposureContrastOpData::Style style, double 
         std::make_shared<OCIO::ExposureContrastOpData>(style);
     ecDyn->setExposure(0.75);
     ecDyn->setContrast(contrast);
-    ecDyn->setGamma(1.2);
+    ecDyn->setGamma(gamma);
     ecDyn->setLogExposureStep(0.074);
     ecDyn->setLogMidGray(0.39);
     ecDyn->getPivotProperty()->makeDynamic();
@@ -485,7 +510,7 @@ void TestDynamicPivotForStyle(OCIO::ExposureContrastOpData::Style style, double 
             std::make_shared<OCIO::ExposureContrastOpData>(style);
         ec->setExposure(0.75);
         ec->setContrast(contrast);
-        ec->setGamma(1.2);
+        ec->setGamma(gamma);
         ec->setPivot(pivot);
         ec->setLogExposureStep(0.074);
         ec->setLogMidGray(0.39);
@@ -508,14 +533,14 @@ OCIO_ADD_TEST(ExposureContrastRenderer, dynamic_pivot)
 {
     // A dynamically driven pivot must match a renderer rebuilt at the same pivot.  A contrast
     // of 1 takes the fast path where the pivot cancels out, so both are covered.
-    TestDynamicPivotForStyle(OCIO::ExposureContrastOpData::STYLE_VIDEO, 1.8);
-    TestDynamicPivotForStyle(OCIO::ExposureContrastOpData::STYLE_VIDEO_REV, 1.8);
-    TestDynamicPivotForStyle(OCIO::ExposureContrastOpData::STYLE_LINEAR, 1.8);
-    TestDynamicPivotForStyle(OCIO::ExposureContrastOpData::STYLE_LINEAR_REV, 1.8);
-    TestDynamicPivotForStyle(OCIO::ExposureContrastOpData::STYLE_LOGARITHMIC, 1.8);
-    TestDynamicPivotForStyle(OCIO::ExposureContrastOpData::STYLE_LOGARITHMIC_REV, 1.8);
+    TestDynamicPivotForStyle(OCIO::ExposureContrastOpData::STYLE_VIDEO, 1.8, 1.2);
+    TestDynamicPivotForStyle(OCIO::ExposureContrastOpData::STYLE_VIDEO_REV, 1.8, 1.2);
+    TestDynamicPivotForStyle(OCIO::ExposureContrastOpData::STYLE_LINEAR, 1.8, 1.2);
+    TestDynamicPivotForStyle(OCIO::ExposureContrastOpData::STYLE_LINEAR_REV, 1.8, 1.2);
+    TestDynamicPivotForStyle(OCIO::ExposureContrastOpData::STYLE_LOGARITHMIC, 1.8, 1.2);
+    TestDynamicPivotForStyle(OCIO::ExposureContrastOpData::STYLE_LOGARITHMIC_REV, 1.8, 1.2);
 
-    TestDynamicPivotForStyle(OCIO::ExposureContrastOpData::STYLE_VIDEO, 1.0);
-    TestDynamicPivotForStyle(OCIO::ExposureContrastOpData::STYLE_LINEAR, 1.0);
-    TestDynamicPivotForStyle(OCIO::ExposureContrastOpData::STYLE_LOGARITHMIC, 1.0);
+    TestDynamicPivotForStyle(OCIO::ExposureContrastOpData::STYLE_VIDEO, 1.0, 1.0);
+    TestDynamicPivotForStyle(OCIO::ExposureContrastOpData::STYLE_LINEAR, 1.0, 1.0);
+    TestDynamicPivotForStyle(OCIO::ExposureContrastOpData::STYLE_LOGARITHMIC, 1.0, 1.0);
 }

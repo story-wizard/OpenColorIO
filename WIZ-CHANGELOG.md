@@ -19,6 +19,11 @@ for inverse logarithmic exposure with a non-default step, such as 0.057 for
 ACEScct. The default step of 0.088 and all other styles are unaffected.
 This preserves the behavior of Wizard's 2.5.2 fork.
 
+The inverse logarithmic CPU renderer now clamps the product of contrast and
+gamma to at least 0.001 before division, matching the GPU. This changes results
+from the 2.5.2 fork for products below 0.001 or above 1000. Zero contrast now
+produces finite results for ordinary finite inputs.
+
 ### Dynamic exposure/contrast pivot
 
 [Original change](https://github.com/story-wizard/OpenColorIO/commit/bf067d71c92328247e00643253ebc04c23f41267)

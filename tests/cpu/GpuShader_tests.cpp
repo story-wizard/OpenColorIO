@@ -1343,12 +1343,18 @@ OCIO_ADD_TEST(GpuShader, ExposureContrastDynamicPivot)
 
     OCIO::ConfigRcPtr config = OCIO::Config::Create();
 
-    auto shaderText = [&config](const OCIO::ConstTransformRcPtr & t, OCIO::GpuLanguage lang)
+    config->setProcessorCacheFlags(OCIO::PROCESSOR_CACHE_OFF);
+    auto shaderText = [&config](const OCIO::ExposureContrastTransformRcPtr & t, OCIO::GpuLanguage lang)
     {
         auto shaderDesc = OCIO::GpuShaderDesc::CreateShaderDesc();
         shaderDesc->setLanguage(lang);
         config->getProcessor(t)->getOptimizedGPUProcessor(OCIO::OPTIMIZATION_NONE)
               ->extractGpuShaderInfo(shaderDesc);
+        if (t->isPivotDynamic())
+        {
+            auto pivot = shaderDesc->getDynamicProperty(OCIO::DYNAMIC_PROPERTY_PIVOT);
+            OCIO_CHECK_EQUAL(OCIO::DynamicPropertyValue::AsDouble(pivot)->getValue(), t->getPivot());
+        }
         return std::string(shaderDesc->getShaderText());
     };
 

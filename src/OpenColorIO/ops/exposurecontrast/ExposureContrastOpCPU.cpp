@@ -728,8 +728,7 @@ void ECLogarithmicRevRenderer::apply(const void * inImg, void * outImg, long num
     const float exposureVal = (float)m_exposure->getValue() *
                               (float)m_logExposureStep;
     const float inv_contrastVal
-        = (float)std::max(EC::MIN_CONTRAST,
-                          1. / (m_contrast->getValue() * m_gamma->getValue()));
+        = (float)(1. / std::max(EC::MIN_CONTRAST, m_contrast->getValue() * m_gamma->getValue()));
     const float pivotVal = pivot();
     const float negOffsetVal = pivotVal - pivotVal * inv_contrastVal -
                                exposureVal;
