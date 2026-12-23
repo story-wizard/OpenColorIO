@@ -3,59 +3,35 @@
 
 # Wizard fork changes
 
-This file records the changes carried by the `story-wizard/OpenColorIO` fork on
-top of the upstream branch it is based on. It exists because the fork is
-consumed by a downstream project (`story-wizard/wizard-core`) that pins a
-specific SHA, and some of these changes alter pixel output — a reader diffing
-two builds needs to be able to tell which change did it.
+## `wiz/RB-2.6`
 
-Upstream's own release notes live on the GitHub Releases page and in
-`CHANGELOG.md`; nothing here duplicates them.
+This branch starts at upstream [v2.6.0](https://github.com/AcademySoftwareFoundation/OpenColorIO/releases/tag/v2.6.0)
+(`10a43ec1`). Wizard clean-room pins a specific commit and builds from source.
+Remove each change when an upstream release includes its equivalent.
 
-Every entry is meant to be temporary. The fork carries a change only until the
-equivalent fix lands in an upstream release, at which point the entry is removed
-along with the commit.
+### Inverse logarithmic exposure on the CPU
 
-## `wiz/RB-2.5`
+[Original change](https://github.com/story-wizard/OpenColorIO/commit/ea725b4c3d7270d84aa7cab262d485bdcaccd1e3)
 
-Based on upstream `RB-2.5` at `c52966a6` (= v2.5.2).
+The inverse CPU renderer uses the authored `logExposureStep` just as the forward
+CPU and GPU renderers do. Compared with stock 2.6.0, this changes pixel values
+for inverse logarithmic exposure with a non-default step, such as 0.057 for
+ACEScct. The default step of 0.088 and all other styles are unaffected.
+This preserves the behavior of Wizard's 2.5.2 fork.
 
-### Changes pixel output
+### Dynamic exposure/contrast pivot
 
-- **Use the op's log exposure step in the log inverse CPU renderer.**
-  **CPU only — the GPU path was already correct.** `ECLogarithmicRevRenderer`
-  never copied `logExposureStep` out of the op data, so it scaled exposure by
-  the 0.088 default no matter what the op was given, while the shader built by
-  `AddECLogarithmicRevShader()` read it directly. The two renderers of the same
-  op therefore disagreed. CPU `STYLE_LOGARITHMIC_REV` results change for any op
-  whose step is not 0.088 — an ACEScct (0.057) or LogC (~0.074) config — by
-  `exposure * (step - 0.088)`, and move onto the value the GPU was already
-  producing. Ops left at the default are unaffected, as are the other five
-  styles, and no generated shader text changes.
-  This is an upstream defect, present in v2.5.2 and on upstream `main`.
-  Upstream status: not yet submitted.
+[Original change](https://github.com/story-wizard/OpenColorIO/commit/bf067d71c92328247e00643253ebc04c23f41267)
 
-### No pixel change
+`makePivotDynamic()` and `DYNAMIC_PROPERTY_PIVOT` let callers change the pivot
+without rebuilding the processor or recompiling the shader. The default pivot
+remains static. CTF has no dynamic pivot token, so a serialized pivot reads
+back as static. The C++ and Python APIs both expose this extension.
 
-- **Allow the ExposureContrast pivot to be a dynamic property.** Exposure,
-  contrast and gamma could each be driven from a viewport control without
-  rebuilding the processor; the pivot could not, and was folded into the
-  generated shader as a literal, so changing it forced a shader recompile. A new
-  `DYNAMIC_PROPERTY_PIVOT` and `makePivotDynamic()` let it reach the shader as a
-  uniform instead. The pivot stays non-dynamic by default, so a static pivot
-  produces byte-identical shader text and byte-identical CPU results; only a
-  transform that opts in generates different source. Note that a dynamic pivot
-  is deliberately not serialized — the CTF `DynamicParameter` vocabulary has no
-  PIVOT token — and that this inserts virtuals into the exported
-  `ExposureContrastTransform` interface, so the library is not binary-compatible
-  with a stock 2.5 build (harmless while wizard-core builds from source against
-  a pinned SHA).
-  Upstream status: not yet submitted. (fork PR #3)
+The added virtual methods change the ABI of `ExposureContrastTransform`.
+Build the library and its consumers together using the same fork headers.
 
-- **Hold constant references to array uniforms in the Metal class wrapper.**
-  The generated MSL struct took owning copies of every array uniform and
-  rebuilt them once per shader invocation, which for a compute kernel
-  dispatched one thread per pixel meant ~496 private-memory writes per pixel on
-  any curve op. It now points at constant memory instead. Output texels are
-  bit-identical; only the generated shader text changes.
-  Upstream status: not yet submitted. (wizard-core#895, fork PR #1)
+### Retired since `wiz/RB-2.5`
+
+Upstream 2.6.0 includes the [Metal curve optimization](https://github.com/AcademySoftwareFoundation/OpenColorIO/pull/2342).
+The fork no longer carries the array uniform workaround.
