@@ -36,6 +36,14 @@ back as static. The C++ and Python APIs both expose this extension.
 The added virtual methods change the ABI of `ExposureContrastTransform`.
 Build the library and its consumers together using the same fork headers.
 
+### Display aliases in process overrides
+
+When a config enables display aliases, the fork resolves names in
+`OCIO_ACTIVE_DISPLAYS` before validating and filtering the active displays.
+Multiple names for a display retain its first position. Unknown names still
+fail validation. The config file's own active display list still requires
+canonical names.
+
 ### Retired since `wiz/RB-2.5`
 
 Upstream 2.6.0 includes the [Metal curve optimization](https://github.com/AcademySoftwareFoundation/OpenColorIO/pull/2342).

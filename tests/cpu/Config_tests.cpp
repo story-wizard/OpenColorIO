@@ -7900,6 +7900,37 @@ OCIO_ADD_TEST(Config, aliased_display_name)
     OCIO_CHECK_EQUAL(std::string(config->getCanonicalDisplayName("sRGB")), "");
 }
 
+OCIO_ADD_TEST(Config, environment_display_alias)
+{
+    OCIO::EnvironmentVariableGuard guard(OCIO::OCIO_ACTIVE_DISPLAYS_ENVVAR,
+        "P3-D65 - Display, sRGB - Display, Gamma 2.6 P3-D65 - Display");
+    auto config = OCIO::Config::CreateFromBuiltinConfig(
+        "studio-config-v5.0.0_aces-v2.1_ocio-v2.6")->createEditableCopy();
+    OCIO_CHECK_NO_THROW(config->validate());
+    OCIO_REQUIRE_EQUAL(config->getNumDisplays(), 2);
+    OCIO_CHECK_EQUAL(std::string(config->getDisplay(0)), "Gamma 2.6 P3-D65 - Display");
+    OCIO_CHECK_EQUAL(std::string(config->getDisplay(1)), "sRGB - Display");
+    auto p3 = config->getColorSpace("Gamma 2.6 P3-D65 - Display")->createEditableCopy();
+    p3->clearAliases();
+    config->addColorSpace(p3);
+    OCIO_CHECK_THROW(config->validate(), OCIO::Exception);
+    OCIO_CHECK_EQUAL(std::string(config->getDisplay(0)), "sRGB - Display");
+    p3->addAlias("P3-D65 - Display");
+    config->addColorSpace(p3);
+    OCIO_CHECK_EQUAL(std::string(config->getDisplay(0)), "Gamma 2.6 P3-D65 - Display");
+    config->setUseDisplayAliases(false);
+    OCIO_CHECK_THROW(config->validate(), OCIO::Exception);
+    OCIO_CHECK_EQUAL(std::string(config->getDisplay(0)), "sRGB - Display");
+}
+
+OCIO_ADD_TEST(Config, environment_unknown_display)
+{
+    OCIO::EnvironmentVariableGuard guard(OCIO::OCIO_ACTIVE_DISPLAYS_ENVVAR,
+        "P3-D65 - Display, Missing");
+    auto config = OCIO::Config::CreateFromBuiltinConfig("studio-config-v5.0.0_aces-v2.1_ocio-v2.6");
+    OCIO_CHECK_THROW(config->validate(), OCIO::Exception);
+}
+
 OCIO_ADD_TEST(Config, active_display_alias)
 {
     // Aliases may not be used in the active_displays list.

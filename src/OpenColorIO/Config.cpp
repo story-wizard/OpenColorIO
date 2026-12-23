@@ -957,14 +957,38 @@ public:
         return filteredActiveViews;
     }
 
-    void updateDisplayCache() const
+    StringUtils::StringVec displayOverrides(const Config & config) const
+    {
+        if (!m_useDisplayAliases || m_activeDisplaysEnvOverride.empty())
+        {
+            return m_activeDisplaysEnvOverride;
+        }
+
+        std::set<std::string> seen;
+        StringUtils::StringVec names;
+        for (const auto & name : m_activeDisplaysEnvOverride)
+        {
+            const char * canonical = config.getCanonicalDisplayName(name.c_str());
+            if (!*canonical)
+            {
+                names.push_back(name);
+            }
+            else if (seen.insert(canonical).second)
+            {
+                names.emplace_back(canonical);
+            }
+        }
+        return names;
+    }
+
+    void updateDisplayCache(const Config & config) const
     {
         if (m_displayCache.empty())
         {
             ComputeDisplays(m_displayCache,
                             m_displays,
                             m_activeDisplays,
-                            m_activeDisplaysEnvOverride);
+                            displayOverrides(config));
         }
 
     }
@@ -1874,14 +1898,13 @@ void Config::validate() const
 
     if (!getImpl()->m_activeDisplaysEnvOverride.empty())
     {
-        const bool useAllDisplays
-            = getImpl()->m_activeDisplaysEnvOverride.size()==1
-                && getImpl()->m_activeDisplaysEnvOverride[0] == "";
+        const auto overrides = getImpl()->displayOverrides(*this);
+        const bool useAllDisplays = overrides.size() == 1 && overrides[0].empty();
 
         if (!useAllDisplays)
         {
             const StringUtils::StringVec orderedDisplays
-                = IntersectStringVecsCaseIgnore(getImpl()->m_activeDisplaysEnvOverride, displays);
+                = IntersectStringVecsCaseIgnore(overrides, displays);
             if (orderedDisplays.empty())
             {
                 std::ostringstream os;
@@ -1891,7 +1914,7 @@ void Config::validate() const
                 getImpl()->m_validationtext = os.str();
                 throw Exception(getImpl()->m_validationtext.c_str());
             }
-            if (orderedDisplays.size()!=getImpl()->m_activeDisplaysEnvOverride.size())
+            if (orderedDisplays.size() != overrides.size())
             {
                 std::ostringstream os;
                 os << "The content of the env. variable for the list of active displays ["
@@ -3696,14 +3719,14 @@ const char * Config::getDefaultDisplay() const
 
 int Config::getNumDisplays() const
 {
-    getImpl()->updateDisplayCache();
+    getImpl()->updateDisplayCache(*this);
 
     return static_cast<int>(getImpl()->m_displayCache.size());
 }
 
 const char * Config::getDisplay(int index) const
 {
-    getImpl()->updateDisplayCache();
+    getImpl()->updateDisplayCache(*this);
 
     if(index>=0 && index < static_cast<int>(getImpl()->m_displayCache.size()))
     {
@@ -4185,6 +4208,7 @@ bool Config::getUseDisplayAliases() const noexcept
 void Config::setUseDisplayAliases(bool enabled) noexcept
 {
     getImpl()->m_useDisplayAliases = enabled;
+    getImpl()->m_displayCache.clear();
 
     AutoMutex lock(getImpl()->m_cacheidMutex);
     getImpl()->resetCacheIDs();
@@ -6094,6 +6118,10 @@ void Config::Impl::refreshActiveColorSpaces()
 
 void Config::Impl::resetCacheIDs()
 {
+    if (m_useDisplayAliases && !m_activeDisplaysEnvOverride.empty())
+    {
+        m_displayCache.clear();
+    }
     m_cacheids.clear();
     m_cacheidnocontext = "";
     m_validation = VALIDATION_UNKNOWN;
