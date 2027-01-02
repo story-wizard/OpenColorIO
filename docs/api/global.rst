@@ -18,6 +18,8 @@ Caching
 
       .. doxygenfunction:: ${OCIO_NAMESPACE}::ClearAllCaches
 
+      .. doxygenfunction:: ${OCIO_NAMESPACE}::WithScopedFileCache
+
 Constants: :ref:`vars_caches`
 
 Version

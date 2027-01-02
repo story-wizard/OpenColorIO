@@ -3,6 +3,8 @@
 
 
 #include <algorithm>
+#include <future>
+#include <memory>
 
 #include "transforms/FileTransform.cpp"
 
@@ -116,6 +118,110 @@ OCIO_ADD_TEST(FileTransform, load_file_ok)
     const std::string ctfInvLut3Transform("lut3d_example_Inv.ctf");
     OCIO_CHECK_NO_THROW(proc = OCIO::GetFileTransformProcessor(ctfInvLut3Transform));
     OCIO_CHECK_ASSERT(!proc->isNoOp());
+}
+
+namespace
+{
+
+bool IsCachingEnabled()
+{
+    return !OCIO::IsEnvVariablePresent(OCIO::OCIO_DISABLE_ALL_CACHES);
+}
+
+// Observe the parsed file independently of any Config's processor cache.
+OCIO::CachedFileRcPtr LoadCachedLut()
+{
+    const auto config = OCIO::Config::Create();
+    const auto lut = OCIO::CreateFileTransform("iridas_1d.cube");
+    const auto path = config->getCurrentContext()->resolveFileLocation(lut->getSrc());
+    OCIO::FileFormat * format = nullptr;
+    OCIO::CachedFileRcPtr file;
+    OCIO::GetCachedFileAndFormat(format, file, path, OCIO::INTERP_DEFAULT, *config);
+    return file;
+}
+
+} // namespace
+
+OCIO_ADD_TEST(FileTransform, scoped_cache_lifetime)
+{
+    // Supply different bytes at the same path without modifying a test file.
+    class MemoryCube final : public OCIO::ConfigIOProxy
+    {
+    public:
+        explicit MemoryCube(const char * red)
+            : m_cube(std::string("LUT_1D_SIZE 2\n0 0 0\n") + red + " 1 1\n")
+        {
+        }
+
+        std::vector<uint8_t> getLutData(const char *) const override
+        {
+            return { m_cube.begin(), m_cube.end() };
+        }
+        std::string getConfigData() const override { return {}; }
+        std::string getFastLutFileHash(const char *) const override { return m_cube; }
+
+    private:
+        const std::string m_cube;
+    };
+
+    const auto lut = OCIO::CreateFileTransform("scoped.cube");
+    const auto load = [&](const char * red)
+    {
+        OCIO::ConstCPUProcessorRcPtr processor;
+        OCIO::WithScopedFileCache([&]
+        {
+            auto config = OCIO::Config::Create();
+            config->setConfigIOProxy(std::make_shared<MemoryCube>(red));
+            processor = config->getProcessor(lut)->getDefaultCPUProcessor();
+        });
+        return processor;
+    };
+
+    const auto first = load("0.25");
+    const auto second = load("0.75");
+    float pixel[] = { 1.f, 1.f, 1.f };
+    first->applyRGB(pixel);
+    OCIO_CHECK_EQUAL(pixel[0], 0.25f);
+    pixel[0] = 1.f;
+    second->applyRGB(pixel);
+    OCIO_CHECK_EQUAL(pixel[0], 0.75f);
+}
+
+OCIO_ADD_TEST(FileTransform, scoped_cache_nested_exception)
+{
+    OCIO::WithScopedFileCache([&]
+    {
+        const auto outer = LoadCachedLut();
+        std::weak_ptr<OCIO::CachedFile> inner;
+        const auto fail = [&]
+        {
+            inner = LoadCachedLut();
+            OCIO_CHECK_ASSERT(inner.lock() != outer);
+            throw std::runtime_error("Stop the nested operation");
+        };
+        OCIO_CHECK_THROW(OCIO::WithScopedFileCache(fail), std::runtime_error);
+        OCIO_CHECK_ASSERT(inner.expired());
+        const auto restored = LoadCachedLut();
+        OCIO_CHECK_EQUAL(restored == outer, IsCachingEnabled());
+    });
+}
+
+OCIO_ADD_TEST(FileTransform, scoped_cache_thread_isolation)
+{
+    const auto shared = LoadCachedLut();
+    std::weak_ptr<OCIO::CachedFile> parsed;
+    OCIO::WithScopedFileCache([&]
+    {
+        const auto scoped = LoadCachedLut();
+        OCIO_CHECK_ASSERT(scoped != shared);
+        parsed = scoped;
+        auto worker = std::async(std::launch::async, LoadCachedLut);
+        const auto ordinary = worker.get();
+        OCIO_CHECK_EQUAL(ordinary == shared, IsCachingEnabled());
+    });
+    OCIO_CHECK_ASSERT(parsed.expired());
+    const auto restored = LoadCachedLut();
+    OCIO_CHECK_EQUAL(restored == shared, IsCachingEnabled());
 }
 
 OCIO_ADD_TEST(FileTransform, load_file_fail)

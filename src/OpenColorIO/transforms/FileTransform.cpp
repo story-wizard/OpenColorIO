@@ -794,9 +794,43 @@ typedef OCIO_SHARED_PTR<FileCacheResult> FileCacheResultPtr;
 } // namespace
 
 
-// A global file content cache.
 template class GenericCache<std::string, FileCacheResultPtr>;
-GenericCache<std::string, FileCacheResultPtr> g_fileCache;
+
+namespace
+{
+
+using FileCache = GenericCache<std::string, FileCacheResultPtr>;
+FileCache g_fileCache;
+
+// Each thread uses the shared cache unless a scope temporarily replaces it.
+thread_local FileCache * g_currentFileCache = &g_fileCache;
+
+class FileCacheGuard
+{
+public:
+    FileCacheGuard()
+        : m_previous(g_currentFileCache)
+    {
+        g_currentFileCache = &m_cache;
+    }
+
+    ~FileCacheGuard()
+    {
+        g_currentFileCache = m_previous;
+    }
+
+private:
+    FileCache m_cache;
+    FileCache * const m_previous;
+};
+
+} // namespace
+
+void WithScopedFileCache(const std::function<void()> & operation)
+{
+    FileCacheGuard guard;
+    operation();
+}
 
 void GetCachedFileAndFormat(FileFormat * & format,
                             CachedFileRcPtr & cachedFile,
@@ -808,21 +842,21 @@ void GetCachedFileAndFormat(FileFormat * & format,
     // the data creation. It was originally done to improve the multi-threaded
     // file lookup.  Refer to PR #309 for details.
 
-    // Load the file cache ptr from the global map
+    auto & cache = *g_currentFileCache;
     FileCacheResultPtr result;
     {
-        AutoMutex guard(g_fileCache.lock());
+        AutoMutex guard(cache.lock());
     
-        if (g_fileCache.isEnabled())
+        if (cache.isEnabled())
         {
             // As the entry is a shared pointer instance, having an empty one
             // means that the entry does not exist in the cache. So, it provides
             // a fast existence check.
-            result = g_fileCache[filepath];
+            result = cache[filepath];
             if (!result)
             {
                 result = std::make_shared<FileCacheResult>();
-                g_fileCache[filepath] = result;
+                cache[filepath] = result;
             }
         }
         else
