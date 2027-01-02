@@ -40,16 +40,43 @@ private:
     const std::string m_cube;
 };
 
-float readRed(const std::shared_ptr<MemoryCube> & cube, const char * name)
+OCIO::ConstCPUProcessorRcPtr makeProcessor(const std::shared_ptr<MemoryCube> & cube, const char * name)
 {
     auto config = OCIO::Config::Create();
     config->setConfigIOProxy(cube);
     auto file = OCIO::FileTransform::Create();
     file->setSrc((OCIO::GetTestFilesDir() + "/" + name).c_str());
+    return config->getProcessor(file)->getDefaultCPUProcessor();
+}
+
+float readRed(const OCIO::ConstCPUProcessorRcPtr & processor)
+{
     float pixel[] = { 1.f, 1.f, 1.f };
-    config->getProcessor(file)->getDefaultCPUProcessor()->applyRGB(pixel);
+    processor->applyRGB(pixel);
     return pixel[0];
 }
+
+float readRed(const std::shared_ptr<MemoryCube> & cube, const char * name)
+{
+    return readRed(makeProcessor(cube, name));
+}
+}
+
+OCIO_ADD_TEST(FileTransform, processors_outlive_scoped_cache)
+{
+    const char * path = "scoped-lifetime.cube";
+    OCIO::ConstCPUProcessorRcPtr first, second;
+    OCIO::WithScopedFileCache([&]
+    {
+        first = makeProcessor(std::make_shared<MemoryCube>("0.25"), path);
+    });
+    OCIO::WithScopedFileCache([&]
+    {
+        second = makeProcessor(std::make_shared<MemoryCube>("0.75"), path);
+    });
+
+    OCIO_CHECK_EQUAL(readRed(first), 0.25f);
+    OCIO_CHECK_EQUAL(readRed(second), 0.75f);
 }
 
 OCIO_ADD_TEST(FileTransform, scoped_cache_reuses_then_releases)
