@@ -796,7 +796,28 @@ typedef OCIO_SHARED_PTR<FileCacheResult> FileCacheResultPtr;
 
 // A global file content cache.
 template class GenericCache<std::string, FileCacheResultPtr>;
-GenericCache<std::string, FileCacheResultPtr> g_fileCache;
+using FileCache = GenericCache<std::string, FileCacheResultPtr>;
+FileCache g_fileCache;
+
+namespace
+{
+thread_local FileCache * g_scopedFileCache = nullptr;
+
+struct FileCacheScope
+{
+    FileCacheScope() { g_scopedFileCache = &cache; }
+    ~FileCacheScope() { g_scopedFileCache = previous; }
+
+    FileCache cache;
+    FileCache * const previous = g_scopedFileCache;
+};
+}
+
+void WithScopedFileCache(const std::function<void()> & operation)
+{
+    FileCacheScope scope;
+    operation();
+}
 
 void GetCachedFileAndFormat(FileFormat * & format,
                             CachedFileRcPtr & cachedFile,
@@ -809,20 +830,21 @@ void GetCachedFileAndFormat(FileFormat * & format,
     // file lookup.  Refer to PR #309 for details.
 
     // Load the file cache ptr from the global map
+    auto & cache = g_scopedFileCache ? *g_scopedFileCache : g_fileCache;
     FileCacheResultPtr result;
     {
-        AutoMutex guard(g_fileCache.lock());
+        AutoMutex guard(cache.lock());
     
-        if (g_fileCache.isEnabled())
+        if (cache.isEnabled())
         {
             // As the entry is a shared pointer instance, having an empty one
             // means that the entry does not exist in the cache. So, it provides
             // a fast existence check.
-            result = g_fileCache[filepath];
+            result = cache[filepath];
             if (!result)
             {
                 result = std::make_shared<FileCacheResult>();
-                g_fileCache[filepath] = result;
+                cache[filepath] = result;
             }
         }
         else

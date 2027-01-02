@@ -18,6 +18,19 @@ Caching
 
       .. doxygenfunction:: ${OCIO_NAMESPACE}::ClearAllCaches
 
+      .. cpp:function:: void WithScopedFileCache(const std::function<void()> & operation)
+
+         Call ``operation`` synchronously with a private cache of parsed files.
+         File reads on the calling thread reuse entries by resolved path until
+         the operation returns or throws. Nested calls have separate caches.
+         Exiting a scope restores the previous cache even on an exception.
+         Other threads use their own active scope or the usual shared cache.
+
+         Use this for temporary LUTs with stable contents during one operation.
+         Keep the scope limited to the reads that belong together. It does not
+         invalidate file hashes or existing processors. Use fresh configs when
+         testing different contents at one path. Processors may outlive the scope.
+
 Constants: :ref:`vars_caches`
 
 Version

@@ -44,6 +44,18 @@ Multiple names for a display retain its first position. Unknown names still
 fail validation. The config file's own active display list still requires
 canonical names.
 
+### Scoped file cache for temporary LUTs
+
+The C++ function `WithScopedFileCache` gives a synchronous operation its own
+parsed-file cache on the calling thread. Nested calls get independent caches.
+Returning or throwing releases the entries and restores the previous cache.
+Other threads and callers outside the operation keep their usual cache.
+
+Use a fresh config for readback and keep the bytes at each path stable within
+the operation. The scope does not reset path hashes or processor caches.
+Existing processors remain usable. The same LUT bytes and interpolation
+produce the same pixels.
+
 ### Retired since `wiz/RB-2.5`
 
 Upstream 2.6.0 includes the [Metal curve optimization](https://github.com/AcademySoftwareFoundation/OpenColorIO/pull/2342).

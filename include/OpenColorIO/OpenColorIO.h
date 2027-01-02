@@ -6,6 +6,7 @@
 #define INCLUDED_OCIO_OPENCOLORIO_H
 
 #include <cstddef>
+#include <functional>
 #include <iosfwd>
 #include <limits>
 #include <stdexcept>
@@ -134,6 +135,8 @@ public:
  *   the Config's clearProcessorCache method.
  */
 extern OCIOEXPORT void ClearAllCaches();
+
+extern OCIOEXPORT void WithScopedFileCache(const std::function<void()> & operation);
 
 /**
  * \brief Get the version number for the library, as a dot-delimited string 

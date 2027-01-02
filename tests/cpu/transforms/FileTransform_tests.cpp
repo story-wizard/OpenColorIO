@@ -3,6 +3,7 @@
 
 
 #include <algorithm>
+#include <future>
 
 #include "transforms/FileTransform.cpp"
 
@@ -13,6 +14,124 @@
 
 namespace OCIO = OCIO_NAMESPACE;
 
+
+namespace
+{
+class MemoryCube final : public OCIO::ConfigIOProxy
+{
+public:
+    explicit MemoryCube(const char * value)
+        : m_cube(std::string("LUT_1D_SIZE 2\n0 0 0\n") + value + " 1 1\n")
+    {
+    }
+
+    std::vector<uint8_t> getLutData(const char *) const override
+    {
+        ++reads;
+        return { m_cube.begin(), m_cube.end() };
+    }
+
+    std::string getConfigData() const override { return {}; }
+    std::string getFastLutFileHash(const char *) const override { return m_cube; }
+
+    mutable int reads = 0;
+
+private:
+    const std::string m_cube;
+};
+
+float readRed(const std::shared_ptr<MemoryCube> & cube, const char * name)
+{
+    auto config = OCIO::Config::Create();
+    config->setConfigIOProxy(cube);
+    auto file = OCIO::FileTransform::Create();
+    file->setSrc((OCIO::GetTestFilesDir() + "/" + name).c_str());
+    float pixel[] = { 1.f, 1.f, 1.f };
+    config->getProcessor(file)->getDefaultCPUProcessor()->applyRGB(pixel);
+    return pixel[0];
+}
+}
+
+OCIO_ADD_TEST(FileTransform, scoped_cache_reuses_then_releases)
+{
+    const auto first = std::make_shared<MemoryCube>("0.25");
+    const auto next = std::make_shared<MemoryCube>("0.75");
+    const char * path = "scoped-reuse.cube";
+
+    OCIO::WithScopedFileCache([&]
+    {
+        OCIO_CHECK_EQUAL(readRed(first, path), 0.25f);
+        OCIO_CHECK_EQUAL(readRed(first, path), 0.25f);
+    });
+    OCIO_CHECK_EQUAL(first->reads, 1);
+
+    OCIO::WithScopedFileCache([&]
+    {
+        OCIO_CHECK_EQUAL(readRed(next, path), 0.75f);
+    });
+    OCIO_CHECK_EQUAL(next->reads, 1);
+    OCIO_CHECK_EQUAL(readRed(first, path), 0.25f);
+    OCIO_CHECK_EQUAL(first->reads, 2);
+}
+
+OCIO_ADD_TEST(FileTransform, scoped_cache_restores_after_exception)
+{
+    const auto outer = std::make_shared<MemoryCube>("0.25");
+    const auto inner = std::make_shared<MemoryCube>("0.5");
+    const auto after = std::make_shared<MemoryCube>("0.75");
+    const char * path = "scoped-throw.cube";
+
+    OCIO::WithScopedFileCache([&]
+    {
+        OCIO_CHECK_EQUAL(readRed(outer, path), 0.25f);
+        OCIO::WithScopedFileCache([&]
+        {
+            OCIO_CHECK_EQUAL(readRed(inner, path), 0.5f);
+        });
+        OCIO_CHECK_EQUAL(readRed(outer, path), 0.25f);
+        const auto fail = [&]
+        {
+            OCIO_CHECK_EQUAL(readRed(inner, path), 0.5f);
+            throw std::runtime_error("stop");
+        };
+        OCIO_CHECK_THROW(OCIO::WithScopedFileCache(fail), std::runtime_error);
+        OCIO_CHECK_EQUAL(readRed(outer, path), 0.25f);
+    });
+    OCIO_CHECK_EQUAL(outer->reads, 1);
+    OCIO_CHECK_EQUAL(inner->reads, 2);
+    OCIO_CHECK_EQUAL(readRed(after, path), 0.75f);
+    OCIO_CHECK_EQUAL(after->reads, 1);
+}
+
+OCIO_ADD_TEST(FileTransform, scoped_cache_isolates_workers_and_preserves_shared_entries)
+{
+    const auto shared = std::make_shared<MemoryCube>("0.125");
+    const auto outer = std::make_shared<MemoryCube>("0.25");
+    const auto inner = std::make_shared<MemoryCube>("0.5");
+    const char * path = "scoped-workers.cube";
+    OCIO_CHECK_EQUAL(readRed(shared, path), 0.125f);
+
+    OCIO::WithScopedFileCache([&]
+    {
+        OCIO_CHECK_EQUAL(readRed(outer, path), 0.25f);
+        auto worker = std::async(std::launch::async, [&]
+        {
+            float value = 0.f;
+            OCIO::WithScopedFileCache([&] { value = readRed(inner, path); });
+            return value;
+        });
+        auto ordinary = std::async(std::launch::async, [&] { return readRed(shared, path); });
+        const auto isolatedValue = worker.get();
+        const auto sharedValue = ordinary.get();
+        OCIO_CHECK_EQUAL(isolatedValue, 0.5f);
+        OCIO_CHECK_EQUAL(sharedValue, 0.125f);
+        OCIO_CHECK_EQUAL(readRed(outer, path), 0.25f);
+    });
+    OCIO_CHECK_EQUAL(readRed(shared, path), 0.125f);
+    OCIO_CHECK_EQUAL(shared->reads, 1);
+    OCIO_CHECK_EQUAL(outer->reads, 1);
+    OCIO_CHECK_EQUAL(inner->reads, 1);
+}
 
 OCIO_ADD_TEST(FileTransform, basic)
 {
