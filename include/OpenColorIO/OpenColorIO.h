@@ -136,6 +136,21 @@ public:
  */
 extern OCIOEXPORT void ClearAllCaches();
 
+/**
+ * \brief Run an operation synchronously with a private cache of parsed LUT files.
+ *
+ * Reads on the calling thread reuse files by resolved path unless caching is disabled
+ * by \ref OCIO_DISABLE_ALL_CACHES. Each nested call has its own cache. When the operation
+ * returns or throws, its cache is released and the previous cache is restored. Other
+ * threads are unaffected.
+ *
+ * Keep file contents stable within the operation. File hashes and processor caches
+ * are unaffected. Use a fresh Config when reading replacement files at the same
+ * path. Processors created during the operation may be used after it returns.
+ *
+ * \param operation
+ *      The function to call. Exceptions propagate to the caller.
+ */
 extern OCIOEXPORT void WithScopedFileCache(const std::function<void()> & operation);
 
 /**

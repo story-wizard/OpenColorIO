@@ -4,6 +4,8 @@
 # Define used for tests in tests/cpu/Context_tests.cpp
 add_definitions("-DOCIO_SOURCE_DIR=${PROJECT_SOURCE_DIR}")
 
+find_package(Threads REQUIRED)
+
 
 macro(add_ocio_test_variant NAME BINARY)
     add_test(NAME ${NAME} COMMAND ${BINARY} ${ARGN})
@@ -51,6 +53,7 @@ function(add_ocio_test NAME SOURCES TESTS PRIVATE_INCLUDES)
             Imath::Imath
             pystring::pystring
             sampleicc::sampleicc
+            Threads::Threads
             unittest_data
             utils::strings
             yaml-cpp::yaml-cpp

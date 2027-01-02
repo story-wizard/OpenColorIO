@@ -794,28 +794,41 @@ typedef OCIO_SHARED_PTR<FileCacheResult> FileCacheResultPtr;
 } // namespace
 
 
-// A global file content cache.
 template class GenericCache<std::string, FileCacheResultPtr>;
-using FileCache = GenericCache<std::string, FileCacheResultPtr>;
-FileCache g_fileCache;
 
 namespace
 {
-thread_local FileCache * g_scopedFileCache = nullptr;
 
-struct FileCacheScope
+using FileCache = GenericCache<std::string, FileCacheResultPtr>;
+FileCache g_fileCache;
+
+// Each thread uses the shared cache unless a scope temporarily replaces it.
+thread_local FileCache * g_currentFileCache = &g_fileCache;
+
+class FileCacheGuard
 {
-    FileCacheScope() { g_scopedFileCache = &cache; }
-    ~FileCacheScope() { g_scopedFileCache = previous; }
+public:
+    FileCacheGuard()
+        : m_previous(g_currentFileCache)
+    {
+        g_currentFileCache = &m_cache;
+    }
 
-    FileCache cache;
-    FileCache * const previous = g_scopedFileCache;
+    ~FileCacheGuard()
+    {
+        g_currentFileCache = m_previous;
+    }
+
+private:
+    FileCache m_cache;
+    FileCache * const m_previous;
 };
-}
+
+} // namespace
 
 void WithScopedFileCache(const std::function<void()> & operation)
 {
-    FileCacheScope scope;
+    FileCacheGuard guard;
     operation();
 }
 
@@ -829,8 +842,7 @@ void GetCachedFileAndFormat(FileFormat * & format,
     // the data creation. It was originally done to improve the multi-threaded
     // file lookup.  Refer to PR #309 for details.
 
-    // Load the file cache ptr from the global map
-    auto & cache = g_scopedFileCache ? *g_scopedFileCache : g_fileCache;
+    auto & cache = *g_currentFileCache;
     FileCacheResultPtr result;
     {
         AutoMutex guard(cache.lock());

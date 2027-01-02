@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <future>
+#include <memory>
 
 #include "transforms/FileTransform.cpp"
 
@@ -14,151 +15,6 @@
 
 namespace OCIO = OCIO_NAMESPACE;
 
-
-namespace
-{
-class MemoryCube final : public OCIO::ConfigIOProxy
-{
-public:
-    explicit MemoryCube(const char * value)
-        : m_cube(std::string("LUT_1D_SIZE 2\n0 0 0\n") + value + " 1 1\n")
-    {
-    }
-
-    std::vector<uint8_t> getLutData(const char *) const override
-    {
-        ++reads;
-        return { m_cube.begin(), m_cube.end() };
-    }
-
-    std::string getConfigData() const override { return {}; }
-    std::string getFastLutFileHash(const char *) const override { return m_cube; }
-
-    mutable int reads = 0;
-
-private:
-    const std::string m_cube;
-};
-
-OCIO::ConstCPUProcessorRcPtr makeProcessor(const std::shared_ptr<MemoryCube> & cube, const char * name)
-{
-    auto config = OCIO::Config::Create();
-    config->setConfigIOProxy(cube);
-    auto file = OCIO::FileTransform::Create();
-    file->setSrc((OCIO::GetTestFilesDir() + "/" + name).c_str());
-    return config->getProcessor(file)->getDefaultCPUProcessor();
-}
-
-float readRed(const OCIO::ConstCPUProcessorRcPtr & processor)
-{
-    float pixel[] = { 1.f, 1.f, 1.f };
-    processor->applyRGB(pixel);
-    return pixel[0];
-}
-
-float readRed(const std::shared_ptr<MemoryCube> & cube, const char * name)
-{
-    return readRed(makeProcessor(cube, name));
-}
-}
-
-OCIO_ADD_TEST(FileTransform, processors_outlive_scoped_cache)
-{
-    const char * path = "scoped-lifetime.cube";
-    OCIO::ConstCPUProcessorRcPtr first, second;
-    OCIO::WithScopedFileCache([&]
-    {
-        first = makeProcessor(std::make_shared<MemoryCube>("0.25"), path);
-    });
-    OCIO::WithScopedFileCache([&]
-    {
-        second = makeProcessor(std::make_shared<MemoryCube>("0.75"), path);
-    });
-
-    OCIO_CHECK_EQUAL(readRed(first), 0.25f);
-    OCIO_CHECK_EQUAL(readRed(second), 0.75f);
-}
-
-OCIO_ADD_TEST(FileTransform, scoped_cache_reuses_then_releases)
-{
-    const auto first = std::make_shared<MemoryCube>("0.25");
-    const auto next = std::make_shared<MemoryCube>("0.75");
-    const char * path = "scoped-reuse.cube";
-
-    OCIO::WithScopedFileCache([&]
-    {
-        OCIO_CHECK_EQUAL(readRed(first, path), 0.25f);
-        OCIO_CHECK_EQUAL(readRed(first, path), 0.25f);
-    });
-    OCIO_CHECK_EQUAL(first->reads, 1);
-
-    OCIO::WithScopedFileCache([&]
-    {
-        OCIO_CHECK_EQUAL(readRed(next, path), 0.75f);
-    });
-    OCIO_CHECK_EQUAL(next->reads, 1);
-    OCIO_CHECK_EQUAL(readRed(first, path), 0.25f);
-    OCIO_CHECK_EQUAL(first->reads, 2);
-}
-
-OCIO_ADD_TEST(FileTransform, scoped_cache_restores_after_exception)
-{
-    const auto outer = std::make_shared<MemoryCube>("0.25");
-    const auto inner = std::make_shared<MemoryCube>("0.5");
-    const auto after = std::make_shared<MemoryCube>("0.75");
-    const char * path = "scoped-throw.cube";
-
-    OCIO::WithScopedFileCache([&]
-    {
-        OCIO_CHECK_EQUAL(readRed(outer, path), 0.25f);
-        OCIO::WithScopedFileCache([&]
-        {
-            OCIO_CHECK_EQUAL(readRed(inner, path), 0.5f);
-        });
-        OCIO_CHECK_EQUAL(readRed(outer, path), 0.25f);
-        const auto fail = [&]
-        {
-            OCIO_CHECK_EQUAL(readRed(inner, path), 0.5f);
-            throw std::runtime_error("stop");
-        };
-        OCIO_CHECK_THROW(OCIO::WithScopedFileCache(fail), std::runtime_error);
-        OCIO_CHECK_EQUAL(readRed(outer, path), 0.25f);
-    });
-    OCIO_CHECK_EQUAL(outer->reads, 1);
-    OCIO_CHECK_EQUAL(inner->reads, 2);
-    OCIO_CHECK_EQUAL(readRed(after, path), 0.75f);
-    OCIO_CHECK_EQUAL(after->reads, 1);
-}
-
-OCIO_ADD_TEST(FileTransform, scoped_cache_isolates_workers_and_preserves_shared_entries)
-{
-    const auto shared = std::make_shared<MemoryCube>("0.125");
-    const auto outer = std::make_shared<MemoryCube>("0.25");
-    const auto inner = std::make_shared<MemoryCube>("0.5");
-    const char * path = "scoped-workers.cube";
-    OCIO_CHECK_EQUAL(readRed(shared, path), 0.125f);
-
-    OCIO::WithScopedFileCache([&]
-    {
-        OCIO_CHECK_EQUAL(readRed(outer, path), 0.25f);
-        auto worker = std::async(std::launch::async, [&]
-        {
-            float value = 0.f;
-            OCIO::WithScopedFileCache([&] { value = readRed(inner, path); });
-            return value;
-        });
-        auto ordinary = std::async(std::launch::async, [&] { return readRed(shared, path); });
-        const auto isolatedValue = worker.get();
-        const auto sharedValue = ordinary.get();
-        OCIO_CHECK_EQUAL(isolatedValue, 0.5f);
-        OCIO_CHECK_EQUAL(sharedValue, 0.125f);
-        OCIO_CHECK_EQUAL(readRed(outer, path), 0.25f);
-    });
-    OCIO_CHECK_EQUAL(readRed(shared, path), 0.125f);
-    OCIO_CHECK_EQUAL(shared->reads, 1);
-    OCIO_CHECK_EQUAL(outer->reads, 1);
-    OCIO_CHECK_EQUAL(inner->reads, 1);
-}
 
 OCIO_ADD_TEST(FileTransform, basic)
 {
@@ -262,6 +118,110 @@ OCIO_ADD_TEST(FileTransform, load_file_ok)
     const std::string ctfInvLut3Transform("lut3d_example_Inv.ctf");
     OCIO_CHECK_NO_THROW(proc = OCIO::GetFileTransformProcessor(ctfInvLut3Transform));
     OCIO_CHECK_ASSERT(!proc->isNoOp());
+}
+
+namespace
+{
+
+bool IsCachingEnabled()
+{
+    return !OCIO::IsEnvVariablePresent(OCIO::OCIO_DISABLE_ALL_CACHES);
+}
+
+// Observe the parsed file independently of any Config's processor cache.
+OCIO::CachedFileRcPtr LoadCachedLut()
+{
+    const auto config = OCIO::Config::Create();
+    const auto lut = OCIO::CreateFileTransform("iridas_1d.cube");
+    const auto path = config->getCurrentContext()->resolveFileLocation(lut->getSrc());
+    OCIO::FileFormat * format = nullptr;
+    OCIO::CachedFileRcPtr file;
+    OCIO::GetCachedFileAndFormat(format, file, path, OCIO::INTERP_DEFAULT, *config);
+    return file;
+}
+
+} // namespace
+
+OCIO_ADD_TEST(FileTransform, scoped_cache_lifetime)
+{
+    // Supply different bytes at the same path without modifying a test file.
+    class MemoryCube final : public OCIO::ConfigIOProxy
+    {
+    public:
+        explicit MemoryCube(const char * red)
+            : m_cube(std::string("LUT_1D_SIZE 2\n0 0 0\n") + red + " 1 1\n")
+        {
+        }
+
+        std::vector<uint8_t> getLutData(const char *) const override
+        {
+            return { m_cube.begin(), m_cube.end() };
+        }
+        std::string getConfigData() const override { return {}; }
+        std::string getFastLutFileHash(const char *) const override { return m_cube; }
+
+    private:
+        const std::string m_cube;
+    };
+
+    const auto lut = OCIO::CreateFileTransform("scoped.cube");
+    const auto load = [&](const char * red)
+    {
+        OCIO::ConstCPUProcessorRcPtr processor;
+        OCIO::WithScopedFileCache([&]
+        {
+            auto config = OCIO::Config::Create();
+            config->setConfigIOProxy(std::make_shared<MemoryCube>(red));
+            processor = config->getProcessor(lut)->getDefaultCPUProcessor();
+        });
+        return processor;
+    };
+
+    const auto first = load("0.25");
+    const auto second = load("0.75");
+    float pixel[] = { 1.f, 1.f, 1.f };
+    first->applyRGB(pixel);
+    OCIO_CHECK_EQUAL(pixel[0], 0.25f);
+    pixel[0] = 1.f;
+    second->applyRGB(pixel);
+    OCIO_CHECK_EQUAL(pixel[0], 0.75f);
+}
+
+OCIO_ADD_TEST(FileTransform, scoped_cache_nested_exception)
+{
+    OCIO::WithScopedFileCache([&]
+    {
+        const auto outer = LoadCachedLut();
+        std::weak_ptr<OCIO::CachedFile> inner;
+        const auto fail = [&]
+        {
+            inner = LoadCachedLut();
+            OCIO_CHECK_ASSERT(inner.lock() != outer);
+            throw std::runtime_error("Stop the nested operation");
+        };
+        OCIO_CHECK_THROW(OCIO::WithScopedFileCache(fail), std::runtime_error);
+        OCIO_CHECK_ASSERT(inner.expired());
+        const auto restored = LoadCachedLut();
+        OCIO_CHECK_EQUAL(restored == outer, IsCachingEnabled());
+    });
+}
+
+OCIO_ADD_TEST(FileTransform, scoped_cache_thread_isolation)
+{
+    const auto shared = LoadCachedLut();
+    std::weak_ptr<OCIO::CachedFile> parsed;
+    OCIO::WithScopedFileCache([&]
+    {
+        const auto scoped = LoadCachedLut();
+        OCIO_CHECK_ASSERT(scoped != shared);
+        parsed = scoped;
+        auto worker = std::async(std::launch::async, LoadCachedLut);
+        const auto ordinary = worker.get();
+        OCIO_CHECK_EQUAL(ordinary == shared, IsCachingEnabled());
+    });
+    OCIO_CHECK_ASSERT(parsed.expired());
+    const auto restored = LoadCachedLut();
+    OCIO_CHECK_EQUAL(restored == shared, IsCachingEnabled());
 }
 
 OCIO_ADD_TEST(FileTransform, load_file_fail)
